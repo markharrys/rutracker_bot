@@ -7,6 +7,7 @@ import re
 import time
 import html # Import html for escaping
 import logging
+from dataclasses import dataclass, field
 from typing import Optional, Tuple, List # Import Optional, Tuple, List
 # --- Import functions moved to html_utils ---
 from utils.html_utils import clean_description_html, make_tag, sanitize_html_for_telegram
@@ -14,6 +15,42 @@ from core.settings_loader import get_session, RUTRACKER_COOKIES
 # --------------------------------------------
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ParsedTrackerEntry:
+    """
+    Structured result of :func:`parse_tracker_entry`.
+
+    Previously returned as a 9-element tuple — readers had to remember the
+    exact element order to unpack it. The dataclass keeps the same fields
+    but lets call sites use named attribute access.
+
+    Field order intentionally mirrors the original tuple order so that
+    legacy code unpacking ``a, b, c, d, e, f, g, h, i = parsed_data``
+    still works via :func:`__iter__`/``astuple`` if needed.
+    """
+    page_display_title: str
+    title_text_for_youtube: str
+    cover_image_url: Optional[str]
+    magnet_link: str
+    cleaned_description: str
+    torrent_size: str
+    torrent_language: str
+    genres: List[str] = field(default_factory=list)
+    raw_update_text: Optional[str] = None
+
+    def __iter__(self):
+        # Backwards compatibility: allow tuple-style unpacking by old callers.
+        yield self.page_display_title
+        yield self.title_text_for_youtube
+        yield self.cover_image_url
+        yield self.magnet_link
+        yield self.cleaned_description
+        yield self.torrent_size
+        yield self.torrent_language
+        yield self.genres
+        yield self.raw_update_text
 
 # Shared curl_cffi session: previously a fresh CurlSession was created on every
 # fetch_page_content() call, which incurred a TLS handshake per request. Reusing
@@ -242,8 +279,12 @@ async def _strategy_author_update_post(soup: BeautifulSoup, base_url: str) -> Op
 
 
 
-# parse_tracker_entry remains the same (uses functions from html_utils)
-async def parse_tracker_entry(entry_url: str, entry_title_from_feed: str) -> Optional[Tuple[str, str, Optional[str], str, str, str, str, List[str], Optional[str]]]:
+async def parse_tracker_entry(entry_url: str, entry_title_from_feed: str) -> Optional[ParsedTrackerEntry]:
+    """Parse a single RuTracker topic page and return a structured entry.
+
+    Strategies for extracting the "update" text live in ``update_strategies``
+    below and are tried in order — see ``GEMINI.md`` for how to add one.
+    """
     soup = await fetch_page_content(entry_url)
     if not soup:
         raise ValueError(f"Failed to fetch page content (timeout or HTTP error)")
@@ -429,6 +470,16 @@ async def parse_tracker_entry(entry_url: str, entry_title_from_feed: str) -> Opt
     final_description = make_tag(final_description, "Release year")
     if last_post_text: final_description += f"\n\n{last_post_text}"
 
-    return page_display_title, title_text_for_youtube, image_url, magnet_link, final_description, torrent_size, torrent_language, genres, last_post_text
+    return ParsedTrackerEntry(
+        page_display_title=page_display_title,
+        title_text_for_youtube=title_text_for_youtube,
+        cover_image_url=image_url,
+        magnet_link=magnet_link,
+        cleaned_description=final_description,
+        torrent_size=torrent_size,
+        torrent_language=torrent_language,
+        genres=genres,
+        raw_update_text=last_post_text,
+    )
 
 # --- END OF FILE tracker_parser.py ---
