@@ -15,6 +15,37 @@ from core.settings_loader import get_session, RUTRACKER_COOKIES
 
 logger = logging.getLogger(__name__)
 
+# Shared curl_cffi session: previously a fresh CurlSession was created on every
+# fetch_page_content() call, which incurred a TLS handshake per request. Reusing
+# one session lets connections be pooled and dramatically reduces overhead when
+# parsing entries that load multiple forum pages (last_post_with_phrase paginates
+# up to 5 pages per entry).
+_curl_session: Optional[CurlSession] = None
+_curl_session_lock = asyncio.Lock()
+
+
+async def get_curl_session() -> CurlSession:
+    """Return the shared curl_cffi AsyncSession, creating it on first use."""
+    global _curl_session
+    if _curl_session is None:
+        async with _curl_session_lock:
+            if _curl_session is None:
+                _curl_session = CurlSession(impersonate="chrome110")
+    return _curl_session
+
+
+async def close_curl_session() -> None:
+    """Close the shared curl_cffi session (best-effort)."""
+    global _curl_session
+    if _curl_session is not None:
+        try:
+            await _curl_session.close()
+        except Exception as e:
+            logger.debug(f"Error closing shared curl_cffi session: {e}")
+        finally:
+            _curl_session = None
+
+
 async def fetch_page_content(url: str, retries: int = 15, delay: int = 1) -> Optional[BeautifulSoup]:
     """Fetch a RuTracker page using curl_cffi with Chrome TLS impersonation."""
     headers = {
@@ -26,23 +57,24 @@ async def fetch_page_content(url: str, retries: int = 15, delay: int = 1) -> Opt
     }
     cookies = RUTRACKER_COOKIES or {}
 
+    session = await get_curl_session()
+
     for attempt in range(retries):
         try:
-            async with CurlSession(impersonate="chrome110") as session:
-                response = await session.get(
-                    url, headers=headers, cookies=cookies, timeout=90
-                )
-                if response.status_code == 404:
-                    return None
-                if response.status_code != 200:
-                    logger.error(f"HTTP {response.status_code} fetching {url} (Attempt {attempt + 1}/{retries})")
-                    if attempt < retries - 1:
-                        logger.info(f"Retrying in {delay}s... ({attempt + 2}/{retries})")
-                        await asyncio.sleep(delay)
-                        continue
-                    raise ValueError(f"Failed to fetch page content (HTTP error {response.status_code} after {retries} attempts)")
-                soup = BeautifulSoup(response.content, "html.parser")
-                return soup
+            response = await session.get(
+                url, headers=headers, cookies=cookies, timeout=90
+            )
+            if response.status_code == 404:
+                return None
+            if response.status_code != 200:
+                logger.error(f"HTTP {response.status_code} fetching {url} (Attempt {attempt + 1}/{retries})")
+                if attempt < retries - 1:
+                    logger.info(f"Retrying in {delay}s... ({attempt + 2}/{retries})")
+                    await asyncio.sleep(delay)
+                    continue
+                raise ValueError(f"Failed to fetch page content (HTTP error {response.status_code} after {retries} attempts)")
+            soup = BeautifulSoup(response.content, "html.parser")
+            return soup
         except ValueError:
             raise
         except Exception as e:

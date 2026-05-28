@@ -13,6 +13,7 @@ from typing import List, Dict, Optional, Set
 import aiohttp
 from digest.homebrew import homebrew_digest_manager
 from services.translation import translate_ru_to_ua
+from utils.json_store import JsonFileStore
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -79,6 +80,13 @@ class HomebrewUpdatesCollector:
         # Per-source stats: {source_name: {'checked': int, 'found': int}}
         self.source_stats: Dict[str, Dict[str, int]] = {}
 
+        # JSON stores (replace duplicated load_*/save_* boilerplate)
+        self._state_store = JsonFileStore(self.state_path, name="hb_state")
+        self._udb_store = JsonFileStore(UDB_STATE_PATH, name="udb_state")
+        self._fortheusers_store = JsonFileStore(FORTHEUSERS_STATE_PATH, name="fortheusers_state")
+        self._vitadb_store = JsonFileStore(VITADB_STATE_PATH, name="vitadb_state")
+        self._descriptions_store = JsonFileStore(DESCRIPTIONS_CACHE_PATH, name="hb_descriptions")
+
         # State dicts
         self._state: Dict[str, Dict] = {}              # hb_state.json (GitHub/GitLab)
         self._udb_state: Dict[str, Dict] = {}          # udb_state.json (Universal-DB)
@@ -94,130 +102,62 @@ class HomebrewUpdatesCollector:
 
     def load_state(self) -> Dict[str, Dict]:
         """Load dynamic state (comm_date, tag_name, html_url) from hb_state.json"""
-        if not self.state_path.exists():
-            logger.warning(f"State file not found: {self.state_path} — using empty state")
-            return {}
-        try:
-            with open(self.state_path, 'r', encoding='utf-8') as f:
-                state = json.load(f)
+        state = self._state_store.load()
+        if state:
             logger.info(f"Loaded state for {len(state)} entries from {self.state_path}")
-            return state
-        except Exception as e:
-            logger.error(f"Error loading state file: {e}")
-            return {}
+        else:
+            logger.warning(f"State file not found or empty: {self.state_path} — using empty state")
+        return state
 
     def save_state(self):
         """Save dynamic state to hb_state.json"""
-        try:
-            os.makedirs(self.state_path.parent, exist_ok=True)
-            with open(self.state_path, 'w', encoding='utf-8') as f:
-                json.dump(self._state, f, ensure_ascii=False, indent=2)
+        if self._state_store.save(self._state):
             logger.info(f"Saved state for {len(self._state)} entries to {self.state_path}")
-        except Exception as e:
-            logger.error(f"Error saving state: {e}")
 
     def load_udb_state(self) -> Dict[str, Dict]:
         """Load Universal-DB state (version, updated, description cache) from udb_state.json"""
-        udb_state_path = Path(UDB_STATE_PATH)
-        if not udb_state_path.exists():
-            logger.info("UDB state file not found — starting fresh")
-            return {}
-        try:
-            with open(udb_state_path, 'r', encoding='utf-8') as f:
-                state = json.load(f)
-            logger.info(f"Loaded UDB state for {len(state)} entries")
-            return state
-        except Exception as e:
-            logger.error(f"Error loading UDB state: {e}")
-            return {}
+        state = self._udb_store.load()
+        logger.info(f"Loaded UDB state for {len(state)} entries")
+        return state
 
     def save_udb_state(self):
         """Save Universal-DB state to udb_state.json"""
-        udb_state_path = Path(UDB_STATE_PATH)
-        try:
-            os.makedirs(udb_state_path.parent, exist_ok=True)
-            with open(udb_state_path, 'w', encoding='utf-8') as f:
-                json.dump(self._udb_state, f, ensure_ascii=False, indent=2)
+        if self._udb_store.save(self._udb_state):
             logger.info(f"Saved UDB state for {len(self._udb_state)} entries")
-        except Exception as e:
-            logger.error(f"Error saving UDB state: {e}")
 
     def load_fortheusers_state(self) -> Dict[str, Dict]:
         """Load ForTheUsers state from fortheusers_state.json"""
-        path = Path(FORTHEUSERS_STATE_PATH)
-        if not path.exists():
-            logger.info("ForTheUsers state file not found — starting fresh")
-            return {}
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                state = json.load(f)
-            logger.info(f"Loaded ForTheUsers state for {len(state)} entries")
-            return state
-        except Exception as e:
-            logger.error(f"Error loading ForTheUsers state: {e}")
-            return {}
+        state = self._fortheusers_store.load()
+        logger.info(f"Loaded ForTheUsers state for {len(state)} entries")
+        return state
 
     def save_fortheusers_state(self):
         """Save ForTheUsers state to fortheusers_state.json"""
-        path = Path(FORTHEUSERS_STATE_PATH)
-        try:
-            os.makedirs(path.parent, exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(self._fortheusers_state, f, ensure_ascii=False, indent=2)
+        if self._fortheusers_store.save(self._fortheusers_state):
             logger.info(f"Saved ForTheUsers state for {len(self._fortheusers_state)} entries")
-        except Exception as e:
-            logger.error(f"Error saving ForTheUsers state: {e}")
 
     def load_descriptions_cache(self) -> Dict[str, str]:
         """Load shared descriptions cache from hb_descriptions.json"""
-        path = Path(DESCRIPTIONS_CACHE_PATH)
-        if not path.exists():
-            return {}
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                cache = json.load(f)
+        cache = self._descriptions_store.load()
+        if cache:
             logger.info(f"Loaded descriptions cache: {len(cache)} entries")
-            return cache
-        except Exception as e:
-            logger.error(f"Error loading descriptions cache: {e}")
-            return {}
+        return cache
 
     def save_descriptions_cache(self):
         """Save shared descriptions cache to hb_descriptions.json"""
-        path = Path(DESCRIPTIONS_CACHE_PATH)
-        try:
-            os.makedirs(path.parent, exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(self._descriptions, f, ensure_ascii=False, indent=2)
+        if self._descriptions_store.save(self._descriptions):
             logger.info(f"Saved descriptions cache: {len(self._descriptions)} entries")
-        except Exception as e:
-            logger.error(f"Error saving descriptions cache: {e}")
 
     def load_vitadb_state(self) -> Dict[str, Dict]:
         """Load VitaDB state from vitadb_state.json"""
-        path = Path(VITADB_STATE_PATH)
-        if not path.exists():
-            logger.info("VitaDB state file not found — starting fresh")
-            return {}
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                state = json.load(f)
-            logger.info(f"Loaded VitaDB state for {len(state)} entries")
-            return state
-        except Exception as e:
-            logger.error(f"Error loading VitaDB state: {e}")
-            return {}
+        state = self._vitadb_store.load()
+        logger.info(f"Loaded VitaDB state for {len(state)} entries")
+        return state
 
     def save_vitadb_state(self):
         """Save VitaDB state to vitadb_state.json"""
-        path = Path(VITADB_STATE_PATH)
-        try:
-            os.makedirs(path.parent, exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(self._vitadb_state, f, ensure_ascii=False, indent=2)
+        if self._vitadb_store.save(self._vitadb_state):
             logger.info(f"Saved VitaDB state for {len(self._vitadb_state)} entries")
-        except Exception as e:
-            logger.error(f"Error saving VitaDB state: {e}")
 
     def load_homebrew_list(self) -> List[Dict]:
         """Load static registry and merge with dynamic state"""
@@ -273,35 +213,27 @@ class HomebrewUpdatesCollector:
 
     async def summarize_and_translate_notes(self, notes: str) -> Optional[str]:
         """Summarize update notes to exactly 1 Ukrainian sentence using GPT."""
-        from core.settings_loader import openai_client
-        if not openai_client or not notes or not notes.strip():
+        if not notes or not notes.strip():
             return None
-        try:
-            prompt = (
-                f"Summarize the following software update notes into exactly ONE concise sentence in Ukrainian.\n\n"
-                f"Rules:\n"
-                f"1. ONE sentence only — no more.\n"
-                f"2. Describe only WHAT was changed, fixed, or added in this update.\n"
-                f"3. Do NOT include thanks, credits, author names, or release ceremony text.\n"
-                f"4. Keep English brand names and technical terms untranslated.\n"
-                f"5. Output plain text only (no HTML, no markdown). End with a period.\n\n"
-                f"Update notes:\n{notes.strip()}\n\n"
-                f"One-sentence Ukrainian summary:"
-            )
-            use_new_param = GPT_MODEL.startswith(('gpt-5', 'o1', 'o3', 'o4'))
-            extra = {'max_completion_tokens': 100} if use_new_param else {'max_tokens': 100}
-            response = await openai_client.chat.completions.create(
-                model=GPT_MODEL,
-                messages=[{'role': 'user', 'content': prompt}],
-                temperature=0.3,
-                **extra,
-            )
-            result = response.choices[0].message.content.strip()
-            logger.info(f"Summarized update notes: {result[:80]}")
-            return result
-        except Exception as e:
-            logger.error(f"Error summarizing update notes: {e}")
+        prompt = (
+            f"Summarize the following software update notes into exactly ONE concise sentence in Ukrainian.\n\n"
+            f"Rules:\n"
+            f"1. ONE sentence only — no more.\n"
+            f"2. Describe only WHAT was changed, fixed, or added in this update.\n"
+            f"3. Do NOT include thanks, credits, author names, or release ceremony text.\n"
+            f"4. Keep English brand names and technical terms untranslated.\n"
+            f"5. Output plain text only (no HTML, no markdown). End with a period.\n\n"
+            f"Update notes:\n{notes.strip()}\n\n"
+            f"One-sentence Ukrainian summary:"
+        )
+        from services.gpt_client import gpt_complete
+        result = await gpt_complete(
+            prompt, model=GPT_MODEL, max_tokens=100, temperature=0.3
+        )
+        if not result:
             return None
+        logger.info(f"Summarized update notes: {result[:80]}")
+        return result
 
     async def _get_description_cached(
         self, cache_key: str, local_entry: Optional[Dict],

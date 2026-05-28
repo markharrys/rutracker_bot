@@ -188,6 +188,13 @@ async def close_clients():
         except Exception as e:
             logging.error(f"Error closing shared aiohttp session: {e}")
 
+    # Close the shared curl_cffi session used by the tracker parser
+    try:
+        from parsers.tracker_parser import close_curl_session
+        await close_curl_session()
+    except Exception as e:
+        logging.error(f"Error closing shared curl_cffi session: {e}")
+
 # Warnings about GROUPS/ERROR_TG/TEST_GROUPS
 if not GROUPS: logging.warning("No 'GROUPS' defined in settings. Posting to groups will not work.")
 if IS_TEST_MODE and not TEST_GROUPS: logging.warning("Test mode is active, but no 'TEST_GROUPS' are defined in settings.")

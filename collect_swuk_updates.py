@@ -15,6 +15,7 @@ from typing import Dict, Optional, List
 from bs4 import BeautifulSoup
 
 from digest.swuk import swuk_digest_manager
+from utils.json_store import JsonFileStore
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -23,31 +24,18 @@ SWUK_FEED_URL = 'https://swuk.com.ua/feed/tg-updates/'
 SWUK_STATE_PATH = os.path.join('data', 'swuk_state.json')
 SWUK_STATS_PATH = os.path.join('data', 'swuk_collect_stats.json')
 
+_swuk_state_store = JsonFileStore(SWUK_STATE_PATH, name="swuk_state")
+
 
 def load_swuk_state() -> Dict:
     """Load swuk tracking state from file."""
-    path = Path(SWUK_STATE_PATH)
-    if not path.exists():
-        logger.info("Swuk state file not found — starting fresh")
-        return {}
-    try:
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading swuk state: {e}")
-        return {}
+    return _swuk_state_store.load()
 
 
 def save_swuk_state(state: Dict):
     """Save swuk tracking state to file."""
-    path = Path(SWUK_STATE_PATH)
-    try:
-        os.makedirs(path.parent, exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
+    if _swuk_state_store.save(state):
         logger.info(f"Saved swuk state: {len(state)} entries")
-    except Exception as e:
-        logger.error(f"Error saving swuk state: {e}")
 
 
 def parse_modified_from_guid(guid: str) -> Optional[str]:

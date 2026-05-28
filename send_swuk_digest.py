@@ -7,17 +7,18 @@ Uses the same GROUPS + DIGEST_CHANNEL targets as the homebrew digest.
 import asyncio
 import logging
 import sys
-import json
 import os
 from datetime import datetime, timedelta
 
 from core.settings_loader import setup_logging, close_clients, LOG, IS_TEST_MODE, TEST_GROUPS
 from digest.swuk import swuk_digest_manager
 from services.telegram_sender import send_message_to_admin
+from utils.timestamp_store import LastRunTimestamp
 
 logger = logging.getLogger(__name__)
 
 LAST_RUN_FILE = os.path.join("data", "last_swuk_digest_run.json")
+_last_run = LastRunTimestamp(LAST_RUN_FILE, default_fallback=timedelta(days=7))
 
 # Fallback test channel for stats if TEST_GROUPS not set
 DEFAULT_TEST_CHAT_ID = -1001960832921
@@ -25,26 +26,13 @@ DEFAULT_TEST_CHAT_ID = -1001960832921
 
 def get_last_run_time() -> datetime:
     """Get the last swuk digest send time. Defaults to 7 days ago on first run."""
-    if not os.path.exists(LAST_RUN_FILE):
-        return datetime.now() - timedelta(days=7)
-    try:
-        with open(LAST_RUN_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-            return datetime.fromisoformat(data['last_digest_time'])
-    except Exception as e:
-        logger.error(f"Error reading last run time: {e}")
-        return datetime.now() - timedelta(days=7)
+    return _last_run.get()
 
 
 def save_last_run_time():
     """Save current time as last swuk digest send time."""
-    current_time = datetime.now()
-    try:
-        with open(LAST_RUN_FILE, 'w', encoding='utf-8') as f:
-            json.dump({'last_digest_time': current_time.isoformat()}, f, indent=2)
-        logger.info(f"Saved swuk digest timestamp: {current_time}")
-    except Exception as e:
-        logger.error(f"Error saving swuk digest timestamp: {e}")
+    if _last_run.save():
+        logger.info("Saved swuk digest timestamp")
 
 
 async def send_digest():
