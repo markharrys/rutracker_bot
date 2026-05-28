@@ -6,7 +6,6 @@ Should be run by cron/scheduler at 9:00 AM daily
 import asyncio
 import logging
 import sys
-import json
 import os
 from datetime import datetime, timedelta
 
@@ -14,40 +13,26 @@ from core.settings_loader import setup_logging, close_clients, LOG, IS_TEST_MODE
 from digest.daily import digest_manager
 from services.telegram_sender import send_message_to_admin
 from services.manual_releases import process_manual_releases
+from utils.timestamp_store import LastRunTimestamp
 
 logger = logging.getLogger(__name__)
 
 LAST_RUN_FILE = os.path.join("data", "last_digest_run.json")
+_last_run = LastRunTimestamp(LAST_RUN_FILE, default_fallback=timedelta(hours=24))
 
 # Fallback test channel for stats if TEST_GROUPS not set
 DEFAULT_TEST_CHAT_ID = -1001960832921
 
 
-
 def get_last_run_time() -> datetime:
     """Get the last digest send time from file"""
-    if not os.path.exists(LAST_RUN_FILE):
-        # Default to 24 hours ago if file doesn't exist
-        return datetime.now() - timedelta(hours=24)
-
-    try:
-        with open(LAST_RUN_FILE, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-            return datetime.fromisoformat(data['last_digest_time'])
-    except Exception as e:
-        logger.error(f"Error reading last run time: {e}")
-        return datetime.now() - timedelta(hours=24)
+    return _last_run.get()
 
 
 def save_last_run_time():
     """Save the current time as last digest send time"""
-    current_time = datetime.now()
-    try:
-        with open(LAST_RUN_FILE, 'w', encoding='utf-8') as f:
-            json.dump({'last_digest_time': current_time.isoformat()}, f, indent=2)
-        logger.info(f"Saved digest send timestamp: {current_time}")
-    except Exception as e:
-        logger.error(f"Error saving digest send timestamp: {e}")
+    if _last_run.save():
+        logger.info("Saved digest send timestamp")
 
 
 async def send_digest():

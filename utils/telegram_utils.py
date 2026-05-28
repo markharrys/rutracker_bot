@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from typing import List, Optional, Tuple, Set
 import logging
 from core.settings_loader import get_session
+from utils.text_format import normalize_colons, align_blockquotes
 
 logger = logging.getLogger(__name__)
 
@@ -323,35 +324,9 @@ def split_text(text: str, max_length: int) -> List[str]:
     full_content = re.sub(r'(?:\s*###GAP###\s*)+', '\n\n', full_content)
     
     # --- Final strict formatting rules enforcement ---
-    # Ensure all colons are absolutely glued to the preceding word/tag (no space before colon, never detached)
-    # Move trailing spaces out of bold/strong tags first to clean the boundaries
-    full_content = re.sub(r'([\s\u200b\xa0]+)(</(?:b|strong)>)', r'\2\1', full_content)
-    
-    # Glue colon inside bold/strong tags and push trailing spaces out: <b>Word : </b> -> <b>Word:</b> 
-    full_content = re.sub(r'<(b|strong)>([^:<]+?)(?:[\s\u200b\xa0]*:[\s\u200b\xa0]*)</\1>', r'<\1>\2:</\1> ', full_content)
-    
-    # Clean spaces/newlines before colons outside/after tags: <b>Word</b>  : -> <b>Word</b>:
-    full_content = re.sub(r'(</(?:b|strong|i|em|u|ins|code|a)>)[\s\u200b\xa0\n]*:', r'\1:', full_content)
-    
-    # Clean spaces/newlines before colons in plain words (except inside URL protocols or magnet links):
-    full_content = re.sub(r'(?<!http)(?<!https)(?<!magnet)(\w)[\s\u200b\xa0\n]*:', r'\1:', full_content)
-    
-    # Snap any orphaned colon at the start of a line back to the end of the previous line (attached)
-    full_content = re.sub(r'\n+\s*:', ':', full_content)
-    
-    # Ensure exactly one space after a colon if it is followed by non-newline text
-    # Exclude URL protocols (https://, http://, magnet:) to avoid breaking links
-    full_content = re.sub(r'(?<!https)(?<!http)(?<!magnet):(?=[^\s\n<])', ': ', full_content)
-    
-    # Collapse multiple spaces/tabs after a colon into a single space
-    full_content = re.sub(r':[ \t\u200b\xa0]{2,}', ': ', full_content)
-
-    # Safety: restore any colon damage inside href attributes (e.g. https: // -> https://)
-    full_content = re.sub(
-        r'href="([^"]*)"',
-        lambda m: 'href="' + m.group(1).replace(': //', '://').replace(': ?', ':?').replace(': #', ':#') + '"',
-        full_content
-    )
+    # Glue colons to the preceding word/tag and force exactly one space after
+    # them. Shared with utils/html_utils via utils.text_format.
+    full_content = normalize_colons(full_content)
     
     # 2. Delete orphaned bullets (bullets with no text after them on the same line)
     # Using (?m) for multiple lines so `^•` matches cleanly.
@@ -363,10 +338,7 @@ def split_text(text: str, max_length: int) -> List[str]:
     
     
     # Align blockquotes to prevent empty lines before/after blockquote in split parts
-    full_content = re.sub(r'\s*<blockquote>\s*', '\n<blockquote>', full_content)
-    full_content = re.sub(r'\s*</blockquote>\s*', '</blockquote>\n', full_content)
-    full_content = re.sub(r'<blockquote>\s*', '<blockquote>', full_content)
-    full_content = re.sub(r'\s*</blockquote>', '</blockquote>', full_content)
+    full_content = align_blockquotes(full_content)
     
     # 3. Ensure no excessive empty lines (replace 3+ newlines with exactly 2 newlines, leaving 1 empty line)
     full_content = re.sub(r'\n{3,}', '\n\n', full_content)

@@ -11,6 +11,7 @@ from typing import List, Dict
 
 from digest.daily import digest_manager
 from digest.homebrew import homebrew_digest_manager
+from utils.json_store import JsonFileStore
 
 logger = logging.getLogger(__name__)
 
@@ -19,24 +20,20 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANUAL_RELEASES_FILE = os.path.join(_PROJECT_ROOT, "data", "manual_releases.json")
 
 
+_manual_releases_store = JsonFileStore(
+    MANUAL_RELEASES_FILE,
+    default_factory=list,
+    name="manual_releases",
+)
+
+
 def load_manual_releases() -> List[Dict]:
     """Load manual releases from JSON file"""
-    if not os.path.exists(MANUAL_RELEASES_FILE):
+    entries = _manual_releases_store.load()
+    if not isinstance(entries, list):
+        logger.warning("manual_releases.json is not a list, skipping")
         return []
-
-    try:
-        with open(MANUAL_RELEASES_FILE, 'r', encoding='utf-8') as f:
-            entries = json.load(f)
-        if not isinstance(entries, list):
-            logger.warning("manual_releases.json is not a list, skipping")
-            return []
-        return entries
-    except json.JSONDecodeError as e:
-        logger.error(f"Invalid JSON in manual_releases.json: {e}")
-        return []
-    except Exception as e:
-        logger.error(f"Error loading manual_releases.json: {e}")
-        return []
+    return entries
 
 
 
@@ -118,11 +115,7 @@ def process_manual_releases() -> int:
             logger.error(f"Error processing manual release: {e}")
 
     if processed > 0:
-        try:
-            with open(MANUAL_RELEASES_FILE, 'w', encoding='utf-8') as f:
-                json.dump(entries, f, indent=2, ensure_ascii=False)
+        if _manual_releases_store.save(entries):
             logger.info(f"Successfully updated manual_releases.json and marked {processed} entries as processed")
-        except Exception as e:
-            logger.error(f"FATAL: Error updating manual_releases.json: {e}")
 
     return processed

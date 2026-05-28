@@ -4,12 +4,13 @@ import time
 import traceback
 import html
 import re
-import json
 from datetime import datetime
 from urllib.parse import urlparse, parse_qs
 from typing import Optional, List
 import os
 import logging
+
+from utils.json_store import JsonFileStore
 
 from core.settings_loader import (
     LOG, IS_TEST_MODE, FEED_URL, TEST_LAST_ENTRY_LINK, YOUTUBE_API_KEY,
@@ -29,31 +30,33 @@ from digest.daily import digest_manager
 logger = logging.getLogger(__name__)
 
 # --- Posted links deduplication ---
+# In-memory cache to avoid reading/writing the JSON file on every entry.
+# Loaded once per main_loop() invocation, written incrementally on each post.
 POSTED_LINKS_FILE = os.path.join("data", "posted_links.json")
+_posted_links_store = JsonFileStore(POSTED_LINKS_FILE, default_factory=dict, name="posted_links")
+_posted_links_cache: Optional[dict] = None
+
 
 def load_posted_links() -> dict:
-    """Load set of already posted URLs with timestamps"""
-    if not os.path.exists(POSTED_LINKS_FILE):
-        return {}
-    try:
-        with open(POSTED_LINKS_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    """Load posted-links cache (lazy, in-memory)."""
+    global _posted_links_cache
+    if _posted_links_cache is None:
+        _posted_links_cache = _posted_links_store.load() or {}
+    return _posted_links_cache
+
 
 def save_posted_link(url: str):
-    """Add URL to posted links tracker"""
+    """Add URL to the posted-links cache and persist to disk."""
     links = load_posted_links()
     links[url] = datetime.now().isoformat()
     # Clean entries older than 30 days
     cutoff = datetime.now().timestamp() - 30 * 86400
-    links = {u: t for u, t in links.items()
-             if datetime.fromisoformat(t).timestamp() > cutoff}
-    try:
-        with open(POSTED_LINKS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(links, f, indent=2)
-    except Exception as e:
-        logger.error(f"Error saving posted links: {e}")
+    pruned = {u: t for u, t in links.items()
+              if datetime.fromisoformat(t).timestamp() > cutoff}
+    # Mutate cache in place so callers keep a consistent view
+    links.clear()
+    links.update(pruned)
+    _posted_links_store.save(links)
 
 # Initialize TitleDB Manager
 titledb_json_dir_relative = "titledb"
@@ -128,7 +131,7 @@ async def main_loop():
 
             # Deduplication: skip if already posted (but allow updates through)
             is_updated_entry = "[Обновлено]" in entry_title_feed_or_placeholder or "[Updated]" in entry_title_feed_or_placeholder
-            posted_links = load_posted_links()
+            posted_links = load_posted_links()  # cached in memory
             if entry_link in posted_links and not IS_TEST_MODE and not is_updated_entry:
                 logger.info(f"SKIP: Already posted {entry_link} on {posted_links[entry_link]}")
                 continue

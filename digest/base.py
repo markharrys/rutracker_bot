@@ -2,12 +2,13 @@
 Base Digest Module
 Shared functionality for all digest types (daily rutracker, homebrew, etc.)
 """
-import json
 import os
 import re
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional
+
+from utils.json_store import JsonFileStore
 
 logger = logging.getLogger(__name__)
 
@@ -21,26 +22,19 @@ class BaseDigest:
         # Data files live in the project root, not in the digest/ subdirectory
         self.current_directory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.data_path = os.path.join(self.current_directory, data_file)
+        self._store = JsonFileStore(
+            self.data_path,
+            default_factory=lambda: {"entries": []},
+            name=digest_name,
+        )
 
     def _load_data(self) -> Dict:
         """Load existing digest data from file"""
-        if not os.path.exists(self.data_path):
-            return {"entries": []}
-
-        try:
-            with open(self.data_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            logger.error(f"Error loading {self.digest_name} data: {e}")
-            return {"entries": []}
+        return self._store.load()
 
     def _save_data(self, data: Dict):
         """Save digest data to file"""
-        try:
-            with open(self.data_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            logger.error(f"Error saving {self.digest_name} data: {e}")
+        self._store.save(data)
 
     @staticmethod
     def _normalize_time(dt: datetime) -> datetime:
